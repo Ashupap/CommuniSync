@@ -599,15 +599,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
 
     const userId = req.user?.claims?.sub;
+    const { channelId } = req.body;
 
     try {
       const objectStorageService = new ObjectStorageService();
-      const objectPath = await objectStorageService.trySetObjectEntityAclPolicy(
-        req.body.fileURL,
+      
+      // For channel files, store channel context in metadata and set public visibility
+      // Access control will be handled by channel membership checks
+      const aclPolicy = channelId ? 
         {
           owner: userId,
-          visibility: "private", // File attachments are private
-        },
+          visibility: "public" as const, // Public visibility for channel files
+          // Store channel ID in metadata for access control
+          metadata: { channelId }
+        } : 
+        {
+          owner: userId,
+          visibility: "private" as const, // Private for direct/personal files
+        };
+
+      const objectPath = await objectStorageService.trySetObjectEntityAclPolicy(
+        req.body.fileURL,
+        aclPolicy,
       );
 
       res.status(200).json({

@@ -18,6 +18,7 @@ import {
   Video,
   MessageCircle
 } from 'lucide-react';
+import { FilePreview } from './FilePreview';
 
 interface MessageBubbleProps {
   message: any;
@@ -151,22 +152,12 @@ export function MessageBubble({ message, isOwnMessage, showAvatar = true, onRepl
     if (message.messageType !== 'file' || !message.fileName) return null;
 
     return (
-      <div className="bg-card border border-border p-3 rounded-lg mt-2">
-        <div className="flex items-center space-x-3">
-          <div className="w-10 h-10 bg-secondary rounded-lg flex items-center justify-center">
-            {getFileIcon(message.fileName)}
-          </div>
-          <div className="flex-1">
-            <p className="text-sm font-medium">{message.fileName}</p>
-            <p className="text-xs text-muted-foreground">
-              {message.fileSize ? `${Math.round(message.fileSize / 1024)} KB` : 'Unknown size'}
-            </p>
-          </div>
-          <Button variant="ghost" size="sm" data-testid="button-download-file">
-            <Download className="w-4 h-4 text-muted-foreground" />
-          </Button>
-        </div>
-      </div>
+      <FilePreview
+        fileName={message.fileName}
+        fileUrl={`/objects${message.filePath}`}
+        fileSize={message.fileSize}
+        messageId={message.id}
+      />
     );
   };
 

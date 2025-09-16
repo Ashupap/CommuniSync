@@ -90,7 +90,14 @@ export function ChatArea({
 
   // Send message mutation
   const sendMessageMutation = useMutation({
-    mutationFn: async (messageData: { channelId: string; content: string; messageType?: string }) => {
+    mutationFn: async (messageData: { 
+      channelId: string; 
+      content: string; 
+      messageType?: string;
+      filePath?: string;
+      fileName?: string;
+      fileSize?: number;
+    }) => {
       return await apiRequest('POST', '/api/messages', messageData);
     },
     onSuccess: () => {
@@ -135,7 +142,15 @@ export function ChatArea({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const handleSendMessage = async (content: string, messageType = 'text') => {
+  const handleSendMessage = async (
+    content: string, 
+    messageType = 'text',
+    fileMetadata?: {
+      filePath?: string;
+      fileName: string;
+      fileSize?: number;
+    }
+  ) => {
     if (!selectedChannelId || !content.trim()) return;
 
     try {
@@ -143,6 +158,7 @@ export function ChatArea({
         channelId: selectedChannelId,
         content: content.trim(),
         messageType,
+        ...fileMetadata,
       });
     } catch (error) {
       console.error('Failed to send message:', error);
@@ -314,6 +330,7 @@ export function ChatArea({
         <MessageInput
           onSendMessage={handleSendMessage}
           disabled={sendMessageMutation.isPending}
+          channelId={selectedChannelId}
           data-testid="message-input"
         />
       )}

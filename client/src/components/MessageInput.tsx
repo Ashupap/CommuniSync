@@ -14,11 +14,20 @@ import {
 } from 'lucide-react';
 
 interface MessageInputProps {
-  onSendMessage: (content: string, messageType?: string) => void;
+  onSendMessage: (
+    content: string, 
+    messageType?: string,
+    fileMetadata?: {
+      filePath?: string;
+      fileName: string;
+      fileSize?: number;
+    }
+  ) => void;
   disabled?: boolean;
+  channelId?: string; // Add channel ID to context
 }
 
-export function MessageInput({ onSendMessage, disabled }: MessageInputProps) {
+export function MessageInput({ onSendMessage, disabled, channelId }: MessageInputProps) {
   const [message, setMessage] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const { toast } = useToast();
@@ -65,16 +74,23 @@ export function MessageInput({ onSendMessage, disabled }: MessageInputProps) {
       if (result.successful && result.successful.length > 0) {
         const uploadedFile = result.successful[0];
         
-        // Set file ACL policy
-        await apiRequest('PUT', '/api/files', {
+        // Set file ACL policy and get object path
+        const aclResponse = await apiRequest('PUT', '/api/files', {
           fileURL: uploadedFile.uploadURL,
+          channelId: channelId, // Include channel context for access control
         });
+        const aclData = await aclResponse.json();
 
-        // Send file message
+        // Send file message with metadata
         const fileName = uploadedFile.name || 'file';
-        const fileUrl = uploadedFile.uploadURL;
+        const objectPath = aclData.objectPath;
+        const fileSize = uploadedFile.size || 0;
         
-        onSendMessage(`📎 ${fileName}`, 'file');
+        onSendMessage(`📎 ${fileName}`, 'file', {
+          filePath: objectPath,
+          fileName,
+          fileSize,
+        });
         
         toast({
           title: "File uploaded",
