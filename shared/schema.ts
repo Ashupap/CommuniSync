@@ -24,12 +24,13 @@ export const sessions = pgTable(
   (table) => [index("IDX_session_expire").on(table.expire)],
 );
 
-// User storage table (required for Replit Auth)
+// User storage table (custom authentication)
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  email: varchar("email").unique(),
-  firstName: varchar("first_name"),
-  lastName: varchar("last_name"),
+  email: varchar("email").unique().notNull(),
+  passwordHash: varchar("password_hash").notNull(),
+  firstName: varchar("first_name").notNull(),
+  lastName: varchar("last_name").notNull(),
   profileImageUrl: varchar("profile_image_url"),
   role: varchar("role", { enum: ["admin", "manager", "user"] }).default("user"),
   department: varchar("department"),
@@ -37,6 +38,9 @@ export const users = pgTable("users", {
   employeeId: varchar("employee_id").unique(),
   joinDate: timestamp("join_date"),
   isActive: boolean("is_active").default(true),
+  isEmailVerified: boolean("is_email_verified").default(false),
+  resetPasswordToken: varchar("reset_password_token"),
+  resetPasswordExpires: timestamp("reset_password_expires"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -266,6 +270,31 @@ export const insertUserSchema = createInsertSchema(users).omit({
   updatedAt: true,
 });
 
+// Custom schemas for authentication
+export const registerUserSchema = createInsertSchema(users)
+  .omit({
+    id: true,
+    passwordHash: true, // We'll handle password separately
+    createdAt: true,
+    updatedAt: true,
+    resetPasswordToken: true,
+    resetPasswordExpires: true,
+    isEmailVerified: true,
+  })
+  .extend({
+    password: z.string().min(8, "Password must be at least 8 characters"),
+    confirmPassword: z.string(),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Passwords don't match",
+    path: ["confirmPassword"],
+  });
+
+export const loginUserSchema = z.object({
+  email: z.string().email("Invalid email address"),
+  password: z.string().min(1, "Password is required"),
+});
+
 export const insertChannelSchema = createInsertSchema(channels).omit({
   id: true,
   createdAt: true,
@@ -301,6 +330,8 @@ export const insertNotificationSchema = createInsertSchema(notifications).omit({
 // Types
 export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
+// SECURITY: Safe user type without sensitive data for sessions and frontend
+export type SafeUser = Omit<User, 'passwordHash' | 'resetPasswordToken' | 'resetPasswordExpires'>;
 export type Channel = typeof channels.$inferSelect;
 export type Message = typeof messages.$inferSelect;
 export type LeaveRequest = typeof leaveRequests.$inferSelect;
@@ -314,3 +345,7 @@ export type NotificationPreferences = typeof notificationPreferences.$inferSelec
 export type Notification = typeof notifications.$inferSelect;
 export type InsertNotificationPreferences = z.infer<typeof insertNotificationPreferencesSchema>;
 export type InsertNotification = z.infer<typeof insertNotificationSchema>;
+
+// Authentication types
+export type RegisterUser = z.infer<typeof registerUserSchema>;
+export type LoginUser = z.infer<typeof loginUserSchema>;

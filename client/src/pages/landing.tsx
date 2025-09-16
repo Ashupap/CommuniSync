@@ -1,8 +1,21 @@
+import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { MessageCircle, Users, Calendar, FileText, Zap, Shield } from "lucide-react";
+import { AuthForms } from "@/components/AuthForms";
 
 export default function Landing() {
+  const [showAuth, setShowAuth] = useState(false);
+
+  const handleAuthSuccess = () => {
+    // Refresh the page to trigger re-authentication check
+    window.location.reload();
+  };
+
+  if (showAuth) {
+    return <AuthForms onAuthSuccess={handleAuthSuccess} />;
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
       {/* Header */}
@@ -18,7 +31,7 @@ export default function Landing() {
             </div>
           </div>
           <Button 
-            onClick={() => window.location.href = '/api/login'}
+            onClick={() => setShowAuth(true)}
             className="bg-primary hover:bg-primary/90"
             data-testid="button-login"
           >
@@ -41,7 +54,7 @@ export default function Landing() {
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Button 
               size="lg" 
-              onClick={() => window.location.href = '/api/login'}
+              onClick={() => setShowAuth(true)}
               className="text-lg px-8 py-6"
               data-testid="button-get-started"
             >
@@ -193,7 +206,7 @@ export default function Landing() {
           <Button 
             size="lg" 
             variant="secondary"
-            onClick={() => window.location.href = '/api/login'}
+            onClick={() => setShowAuth(true)}
             className="text-lg px-8 py-6"
             data-testid="button-start-free"
           >

@@ -2,7 +2,8 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
-import { setupAuth, isAuthenticated, getSession } from "./replitAuth";
+import { setupCustomAuth, isAuthenticated, registerUser, loginUser, type AuthenticatedUser } from "./customAuth";
+import { registerUserSchema, loginUserSchema } from "@shared/schema";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
 import { insertMessageSchema, insertChannelSchema, insertLeaveRequestSchema, insertAnnouncementSchema, insertNotificationSchema, insertNotificationPreferencesSchema } from "@shared/schema";
@@ -49,13 +50,12 @@ async function authenticateWebSocketConnection(req: any): Promise<string | null>
       }
 
       sessionStore.get(sid, (err: any, session: any) => {
-        if (err || !session || !session.passport || !session.passport.user) {
+        if (err || !session || !session.userId) {
           resolve(null);
           return;
         }
 
-        const userId = session.passport.user.claims?.sub;
-        resolve(userId || null);
+        resolve(session.userId);
       });
     });
   } catch (error) {
@@ -66,7 +66,7 @@ async function authenticateWebSocketConnection(req: any): Promise<string | null>
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Auth middleware
-  await setupAuth(app);
+  await setupCustomAuth(app);
 
   const httpServer = createServer(app);
   
@@ -77,6 +77,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   wss.on('connection', async (ws: WebSocketClient, req) => {
     console.log('WebSocket connection established');
+
+    // SECURITY: Validate Origin header to prevent Cross-Site WebSocket Hijacking (CSWSH)
+    const origin = req.headers.origin;
+    const allowedOrigins = [
+      'http://localhost:5000',
+      'http://127.0.0.1:5000',
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+      process.env.REPL_SLUG ? `https://${process.env.REPL_SLUG}.${process.env.REPL_OWNER}.repl.co` : null,
+    ].filter(Boolean);
+
+    if (origin && !allowedOrigins.includes(origin)) {
+      console.log('WebSocket connection rejected: Invalid origin', origin);
+      ws.close(1008, 'Origin not allowed');
+      return;
+    }
 
     // SECURITY FIX: Authenticate using session instead of trusting client data
     const userId = await authenticateWebSocketConnection(req);
@@ -182,10 +198,75 @@ export async function registerRoutes(app: Express): Promise<Server> {
     });
   }
 
+  // Authentication routes
+  app.post('/api/register', async (req, res) => {
+    try {
+      const userData = registerUserSchema.parse(req.body);
+      const result = await registerUser(userData);
+      
+      if (result.success && result.user) {
+        // SECURITY: Regenerate session on successful registration to prevent session fixation
+        req.session.regenerate((err) => {
+          if (err) {
+            console.error('Session regeneration error:', err);
+            return res.status(500).json({ success: false, error: 'Registration failed' });
+          }
+          
+          // Set up new session
+          req.session.userId = result.user.id;
+          req.session.user = result.user;
+          res.json({ success: true, user: result.user });
+        });
+      } else {
+        res.status(400).json({ success: false, error: result.error });
+      }
+    } catch (error) {
+      console.error('Registration error:', error);
+      res.status(400).json({ success: false, error: 'Invalid registration data' });
+    }
+  });
+
+  app.post('/api/login', async (req, res) => {
+    try {
+      const credentials = loginUserSchema.parse(req.body);
+      const result = await loginUser(credentials);
+      
+      if (result.success && result.user) {
+        // SECURITY: Regenerate session on successful login to prevent session fixation attacks
+        req.session.regenerate((err) => {
+          if (err) {
+            console.error('Session regeneration error:', err);
+            return res.status(500).json({ success: false, error: 'Login failed' });
+          }
+          
+          // Set up new session
+          req.session.userId = result.user.id;
+          req.session.user = result.user;
+          res.json({ success: true, user: result.user });
+        });
+      } else {
+        res.status(401).json({ success: false, error: result.error });
+      }
+    } catch (error) {
+      console.error('Login error:', error);
+      res.status(400).json({ success: false, error: 'Invalid login data' });
+    }
+  });
+
+  app.post('/api/logout', (req, res) => {
+    req.session.destroy((err) => {
+      if (err) {
+        console.error('Logout error:', err);
+        return res.status(500).json({ success: false, error: 'Failed to logout' });
+      }
+      res.json({ success: true });
+    });
+  });
+
   // Auth routes
   app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const user = await storage.getUser(userId);
       res.json(user);
     } catch (error) {
@@ -197,7 +278,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Channel routes
   app.get('/api/channels', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const channels = await storage.getUserChannels(userId);
       res.json(channels);
     } catch (error) {
@@ -208,7 +289,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/channels', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { targetUserId, ...restData } = req.body;
       
       // For direct messages, check if one already exists
@@ -242,7 +323,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Message routes
   app.get('/api/channels/:channelId/messages', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { channelId } = req.params;
       const { limit = 50, offset = 0 } = req.query;
       
@@ -262,7 +343,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/messages', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const messageData = insertMessageSchema.parse({
         ...req.body,
         senderId: userId,
@@ -291,7 +372,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put('/api/messages/:messageId/pin', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { messageId } = req.params;
       
       // Get message to check channel membership
@@ -316,7 +397,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete('/api/messages/:messageId/pin', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { messageId } = req.params;
       
       // Get message to check channel membership
@@ -342,7 +423,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Thread/Reply routes
   app.get('/api/messages/:messageId/replies', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { messageId } = req.params;
       
       // Get parent message to check channel membership
@@ -368,7 +449,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Reaction routes
   app.post('/api/messages/:messageId/reactions', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { messageId } = req.params;
       const { emoji } = req.body;
       
@@ -405,7 +486,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete('/api/messages/:messageId/reactions/:emoji', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { messageId, emoji } = req.params;
       
       // Get message to check channel membership
@@ -437,7 +518,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/messages/:messageId/reactions', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { messageId } = req.params;
       
       // Get message to check channel membership
@@ -462,7 +543,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/search/messages', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { q: query } = req.query;
       
       if (!query) {
@@ -480,7 +561,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // HRMS routes
   app.get('/api/leave-requests', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { employee_id } = req.query;
       
       // Users can only see their own requests unless they're admin/manager
@@ -499,7 +580,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/leave-requests', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const requestData = insertLeaveRequestSchema.parse({
         ...req.body,
         employeeId: userId,
@@ -515,7 +596,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put('/api/leave-requests/:requestId/approve', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { requestId } = req.params;
       
       // Check if user has permission to approve
@@ -534,7 +615,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put('/api/leave-requests/:requestId/reject', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { requestId } = req.params;
       
       // Check if user has permission to reject
@@ -554,7 +635,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Announcement routes
   app.get('/api/announcements', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const announcements = await storage.getAnnouncements(userId);
       res.json(announcements);
     } catch (error) {
@@ -565,7 +646,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/announcements', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       
       // Check if user has permission to create announcements
       const user = await storage.getUser(userId);
@@ -687,7 +768,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Notification routes
   app.post('/api/notifications', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       
       // SECURITY: Validate request body using Zod schema
       const validatedData = insertNotificationSchema.parse(req.body);
@@ -717,7 +798,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/notifications/preferences', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const preferences = await storage.getNotificationPreferences(userId);
       
       if (!preferences) {
@@ -749,7 +830,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put('/api/notifications/preferences', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       
       // SECURITY FIX: Validate request body and ignore any userId from request
       const validatedData = insertNotificationPreferencesSchema.parse({
@@ -769,7 +850,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/notifications', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { limit = 50, offset = 0 } = req.query;
       
       const notifications = await storage.getUserNotifications(
@@ -787,7 +868,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/notifications/unread-count', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const count = await storage.getUnreadNotificationCount(userId);
       
       res.json({ count });
@@ -799,7 +880,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/notifications/:notificationId/read', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const { notificationId } = req.params;
       
       await storage.markNotificationAsRead(notificationId, userId);
@@ -813,7 +894,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/notifications/read-all', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       
       await storage.markAllNotificationsAsRead(userId);
       
@@ -826,7 +907,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/notifications/focus-mode', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = (req.user as AuthenticatedUser).claims.sub;
       const isInFocus = await storage.isInFocusMode(userId);
       
       res.json({ isInFocus });
