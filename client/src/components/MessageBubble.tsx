@@ -46,6 +46,24 @@ export function MessageBubble({ message, isOwnMessage, showAvatar = true, onRepl
     retry: false,
   });
 
+  // Listen for WebSocket updates to invalidate caches
+  const { lastMessage: wsMessage } = useWebSocket();
+  useEffect(() => {
+    if (!wsMessage) return;
+
+    // Handle reaction updates
+    if (wsMessage.type === 'reaction_added' || wsMessage.type === 'reaction_removed') {
+      if (wsMessage.data?.messageId === message.id) {
+        queryClient.invalidateQueries({ queryKey: ['/api/messages', message.id, 'reactions'] });
+      }
+    }
+
+    // Handle new replies
+    if (wsMessage.type === 'new_message' && wsMessage.data?.parentMessageId === message.id) {
+      queryClient.invalidateQueries({ queryKey: ['/api/messages', message.id, 'replies'] });
+    }
+  }, [wsMessage, message.id, queryClient]);
+
   // Pin/Unpin message mutation
   const pinMutation = useMutation({
     mutationFn: async (pin: boolean) => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { MessageBubble } from './MessageBubble';
 import { MessageInput } from './MessageInput';
@@ -17,7 +17,17 @@ interface ThreadViewProps {
 export function ThreadView({ parentMessage, onClose }: ThreadViewProps) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const { sendChatMessage } = useWebSocket();
+  const { lastMessage: wsMessage } = useWebSocket();
+
+  // Listen for WebSocket updates
+  useEffect(() => {
+    if (!wsMessage) return;
+
+    // Handle new replies to this thread
+    if (wsMessage.type === 'new_message' && wsMessage.data?.parentMessageId === parentMessage.id) {
+      queryClient.invalidateQueries({ queryKey: ['/api/messages', parentMessage.id, 'replies'] });
+    }
+  }, [wsMessage, parentMessage.id, queryClient]);
 
   // Fetch thread replies
   const { data: replies = [], isLoading } = useQuery({
