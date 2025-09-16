@@ -140,6 +140,42 @@ export const userPresence = pgTable("user_presence", {
   customStatus: varchar("custom_status"),
 });
 
+// Notification preferences
+export const notificationPreferences = pgTable("notification_preferences", {
+  userId: varchar("user_id").primaryKey().references(() => users.id),
+  emailNotifications: boolean("email_notifications").default(true),
+  pushNotifications: boolean("push_notifications").default(true),
+  desktopNotifications: boolean("desktop_notifications").default(true),
+  soundNotifications: boolean("sound_notifications").default(true),
+  directMessages: boolean("direct_messages").default(true),
+  channelMessages: boolean("channel_messages").default(false),
+  mentions: boolean("mentions").default(true),
+  reactions: boolean("reactions").default(true),
+  announcements: boolean("announcements").default(true),
+  focusMode: boolean("focus_mode").default(false),
+  focusStartTime: varchar("focus_start_time"), // HH:MM format
+  focusEndTime: varchar("focus_end_time"), // HH:MM format
+  priorityFilter: varchar("priority_filter", { enum: ["all", "high", "urgent"] }).default("all"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Notifications/alerts log
+export const notifications = pgTable("notifications", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  type: varchar("type", { enum: ["message", "mention", "reaction", "announcement", "system"] }).notNull(),
+  title: varchar("title").notNull(),
+  content: text("content"),
+  priority: varchar("priority", { enum: ["low", "medium", "high", "urgent"] }).default("medium"),
+  isRead: boolean("is_read").default(false),
+  channelId: varchar("channel_id").references(() => channels.id),
+  messageId: varchar("message_id").references(() => messages.id),
+  senderId: varchar("sender_id").references(() => users.id),
+  metadata: jsonb("metadata"), // Additional context data
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
   sentMessages: many(messages),
@@ -197,6 +233,32 @@ export const leaveRequestsRelations = relations(leaveRequests, ({ one }) => ({
   }),
 }));
 
+export const notificationPreferencesRelations = relations(notificationPreferences, ({ one }) => ({
+  user: one(users, {
+    fields: [notificationPreferences.userId],
+    references: [users.id],
+  }),
+}));
+
+export const notificationsRelations = relations(notifications, ({ one }) => ({
+  user: one(users, {
+    fields: [notifications.userId],
+    references: [users.id],
+  }),
+  channel: one(channels, {
+    fields: [notifications.channelId],
+    references: [channels.id],
+  }),
+  message: one(messages, {
+    fields: [notifications.messageId],
+    references: [messages.id],
+  }),
+  sender: one(users, {
+    fields: [notifications.senderId],
+    references: [users.id],
+  }),
+}));
+
 // Insert schemas
 export const insertUserSchema = createInsertSchema(users).omit({
   id: true,
@@ -226,6 +288,16 @@ export const insertAnnouncementSchema = createInsertSchema(announcements).omit({
   updatedAt: true,
 });
 
+export const insertNotificationPreferencesSchema = createInsertSchema(notificationPreferences).omit({
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertNotificationSchema = createInsertSchema(notifications).omit({
+  id: true,
+  createdAt: true,
+});
+
 // Types
 export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
@@ -238,3 +310,7 @@ export type InsertMessage = z.infer<typeof insertMessageSchema>;
 export type InsertChannel = z.infer<typeof insertChannelSchema>;
 export type InsertLeaveRequest = z.infer<typeof insertLeaveRequestSchema>;
 export type InsertAnnouncement = z.infer<typeof insertAnnouncementSchema>;
+export type NotificationPreferences = typeof notificationPreferences.$inferSelect;
+export type Notification = typeof notifications.$inferSelect;
+export type InsertNotificationPreferences = z.infer<typeof insertNotificationPreferencesSchema>;
+export type InsertNotification = z.infer<typeof insertNotificationSchema>;
