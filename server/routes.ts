@@ -287,6 +287,127 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Thread/Reply routes
+  app.get('/api/messages/:messageId/replies', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { messageId } = req.params;
+      
+      // Get parent message to check channel membership
+      const parentMessage = await storage.getMessageById(messageId);
+      if (!parentMessage) {
+        return res.status(404).json({ message: 'Parent message not found' });
+      }
+      
+      // Security check: Verify user is a member of the channel
+      const isMember = await storage.isUserChannelMember(parentMessage.channelId!, userId);
+      if (!isMember) {
+        return res.status(403).json({ message: 'Access denied: Not a member of this channel' });
+      }
+      
+      const replies = await storage.getThreadReplies(messageId);
+      res.json(replies);
+    } catch (error) {
+      console.error('Error fetching thread replies:', error);
+      res.status(500).json({ message: 'Failed to fetch thread replies' });
+    }
+  });
+
+  // Reaction routes
+  app.post('/api/messages/:messageId/reactions', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { messageId } = req.params;
+      const { emoji } = req.body;
+      
+      if (!emoji) {
+        return res.status(400).json({ message: 'Emoji is required' });
+      }
+      
+      // Get message to check channel membership
+      const message = await storage.getMessageById(messageId);
+      if (!message) {
+        return res.status(404).json({ message: 'Message not found' });
+      }
+      
+      // Security check: Verify user is a member of the channel
+      const isMember = await storage.isUserChannelMember(message.channelId!, userId);
+      if (!isMember) {
+        return res.status(403).json({ message: 'Access denied: Not a member of this channel' });
+      }
+      
+      await storage.addReaction(messageId, userId, emoji);
+      
+      // Broadcast reaction update via WebSocket
+      broadcastToChannel(message.channelId!, {
+        type: 'reaction_added',
+        data: { messageId, userId, emoji },
+      });
+      
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Error adding reaction:', error);
+      res.status(500).json({ message: 'Failed to add reaction' });
+    }
+  });
+
+  app.delete('/api/messages/:messageId/reactions/:emoji', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { messageId, emoji } = req.params;
+      
+      // Get message to check channel membership
+      const message = await storage.getMessageById(messageId);
+      if (!message) {
+        return res.status(404).json({ message: 'Message not found' });
+      }
+      
+      // Security check: Verify user is a member of the channel
+      const isMember = await storage.isUserChannelMember(message.channelId!, userId);
+      if (!isMember) {
+        return res.status(403).json({ message: 'Access denied: Not a member of this channel' });
+      }
+      
+      await storage.removeReaction(messageId, userId, emoji);
+      
+      // Broadcast reaction update via WebSocket
+      broadcastToChannel(message.channelId!, {
+        type: 'reaction_removed',
+        data: { messageId, userId, emoji },
+      });
+      
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Error removing reaction:', error);
+      res.status(500).json({ message: 'Failed to remove reaction' });
+    }
+  });
+
+  app.get('/api/messages/:messageId/reactions', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { messageId } = req.params;
+      
+      // Get message to check channel membership
+      const message = await storage.getMessageById(messageId);
+      if (!message) {
+        return res.status(404).json({ message: 'Message not found' });
+      }
+      
+      // Security check: Verify user is a member of the channel
+      const isMember = await storage.isUserChannelMember(message.channelId!, userId);
+      if (!isMember) {
+        return res.status(403).json({ message: 'Access denied: Not a member of this channel' });
+      }
+      
+      const reactions = await storage.getMessageReactions(messageId);
+      res.json(reactions);
+    } catch (error) {
+      console.error('Error fetching reactions:', error);
+      res.status(500).json({ message: 'Failed to fetch reactions' });
+    }
+  });
+
   app.get('/api/search/messages', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;

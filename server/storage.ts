@@ -40,9 +40,14 @@ export interface IStorage {
   createMessage(message: InsertMessage): Promise<Message>;
   getMessageById(messageId: string): Promise<Message | undefined>;
   getChannelMessages(channelId: string, limit?: number, offset?: number): Promise<Message[]>;
+  getThreadReplies(parentMessageId: string): Promise<Message[]>;
   pinMessage(messageId: string): Promise<void>;
   unpinMessage(messageId: string): Promise<void>;
   searchMessages(query: string, userId: string): Promise<Message[]>;
+  // Reaction operations
+  addReaction(messageId: string, userId: string, emoji: string): Promise<void>;
+  removeReaction(messageId: string, userId: string, emoji: string): Promise<void>;
+  getMessageReactions(messageId: string): Promise<any[]>;
   
   // HRMS operations
   createLeaveRequest(request: InsertLeaveRequest): Promise<LeaveRequest>;
@@ -217,6 +222,16 @@ export class DatabaseStorage implements IStorage {
       .where(eq(messages.id, messageId));
   }
 
+  async getThreadReplies(parentMessageId: string): Promise<Message[]> {
+    const replies = await db
+      .select()
+      .from(messages)
+      .where(eq(messages.parentMessageId, parentMessageId))
+      .orderBy(asc(messages.createdAt));
+    
+    return replies;
+  }
+
   async searchMessages(query: string, userId: string): Promise<Message[]> {
     // Get user's channels first
     const userChannelIds = await db
@@ -241,6 +256,50 @@ export class DatabaseStorage implements IStorage {
       .limit(50);
     
     return searchResults;
+  }
+
+  // Reaction operations
+  async addReaction(messageId: string, userId: string, emoji: string): Promise<void> {
+    // Check if reaction already exists (idempotent behavior)
+    const existing = await db
+      .select()
+      .from(messageReactions)
+      .where(and(
+        eq(messageReactions.messageId, messageId),
+        eq(messageReactions.userId, userId),
+        eq(messageReactions.emoji, emoji)
+      ));
+
+    if (existing.length === 0) {
+      await db.insert(messageReactions).values({
+        messageId,
+        userId,
+        emoji,
+      });
+    }
+  }
+
+  async removeReaction(messageId: string, userId: string, emoji: string): Promise<void> {
+    await db
+      .delete(messageReactions)
+      .where(and(
+        eq(messageReactions.messageId, messageId),
+        eq(messageReactions.userId, userId),
+        eq(messageReactions.emoji, emoji)
+      ));
+  }
+
+  async getMessageReactions(messageId: string): Promise<any[]> {
+    const reactions = await db
+      .select({
+        emoji: messageReactions.emoji,
+        userId: messageReactions.userId,
+        createdAt: messageReactions.createdAt,
+      })
+      .from(messageReactions)
+      .where(eq(messageReactions.messageId, messageId));
+    
+    return reactions;
   }
 
   // HRMS operations

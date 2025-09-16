@@ -9,6 +9,7 @@ import { useToast } from '@/hooks/use-toast';
 import { isUnauthorizedError } from '@/lib/authUtils';
 import { MessageInput } from './MessageInput';
 import { MessageBubble } from './MessageBubble';
+import { ThreadView } from './ThreadView';
 import { Sidebar } from './Sidebar';
 import { apiRequest } from '@/lib/queryClient';
 import { 
@@ -45,6 +46,7 @@ export function ChatArea({
   const queryClient = useQueryClient();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [selectedThreadMessage, setSelectedThreadMessage] = useState<any>(null);
 
   // Fetch channel details
   const { data: channel } = useQuery({
@@ -284,12 +286,13 @@ export function ChatArea({
               </div>
             </div>
 
-            {messages.map((message, index) => (
+            {messages.filter(m => !m.parentMessageId).map((message, index) => (
               <MessageBubble
                 key={message.id}
                 message={message}
                 isOwnMessage={message.senderId === user?.id}
-                showAvatar={index === 0 || messages[index - 1]?.senderId !== message.senderId}
+                showAvatar={index === 0 || messages.filter(m => !m.parentMessageId)[index - 1]?.senderId !== message.senderId}
+                onReply={(msg) => setSelectedThreadMessage(msg)}
                 data-testid={`message-${message.id}`}
               />
             ))}
@@ -307,11 +310,23 @@ export function ChatArea({
       </ScrollArea>
 
       {/* Message Input */}
-      <MessageInput
-        onSendMessage={handleSendMessage}
-        disabled={sendMessageMutation.isPending}
-        data-testid="message-input"
-      />
+      {!selectedThreadMessage && (
+        <MessageInput
+          onSendMessage={handleSendMessage}
+          disabled={sendMessageMutation.isPending}
+          data-testid="message-input"
+        />
+      )}
+
+      {/* Thread View */}
+      {selectedThreadMessage && (
+        <div className="border-t border-border">
+          <ThreadView
+            parentMessage={selectedThreadMessage}
+            onClose={() => setSelectedThreadMessage(null)}
+          />
+        </div>
+      )}
     </div>
   );
 }

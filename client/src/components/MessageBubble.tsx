@@ -1,8 +1,9 @@
-import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState, useEffect } from 'react';
+import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/queryClient';
 import { isUnauthorizedError } from '@/lib/authUtils';
@@ -14,29 +15,46 @@ import {
   Download,
   FileText,
   Image as ImageIcon,
-  Video
+  Video,
+  MessageCircle
 } from 'lucide-react';
 
 interface MessageBubbleProps {
   message: any;
   isOwnMessage: boolean;
   showAvatar?: boolean;
+  onReply?: (message: any) => void;
+  showThread?: boolean;
 }
 
-export function MessageBubble({ message, isOwnMessage, showAvatar = true }: MessageBubbleProps) {
+export function MessageBubble({ message, isOwnMessage, showAvatar = true, onReply, showThread = true }: MessageBubbleProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showActions, setShowActions] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+
+  // Fetch reactions for this message
+  const { data: reactions = [] } = useQuery({
+    queryKey: ['/api/messages', message.id, 'reactions'],
+    retry: false,
+  });
+
+  // Fetch thread replies count
+  const { data: replies = [] } = useQuery({
+    queryKey: ['/api/messages', message.id, 'replies'],
+    enabled: showThread && !message.parentMessageId, // Only for top-level messages
+    retry: false,
+  });
 
   // Pin/Unpin message mutation
   const pinMutation = useMutation({
     mutationFn: async (pin: boolean) => {
       const url = pin ? `/api/messages/${message.id}/pin` : `/api/messages/${message.id}/pin`;
       const method = pin ? 'PUT' : 'DELETE';
-      return await apiRequest(method, url);
+      return await apiRequest(url, method);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries(['/api/channels', message.channelId, 'messages']);
+      queryClient.invalidateQueries({ queryKey: ['/api/channels', message.channelId, 'messages'] });
       toast({
         title: message.isPinned ? "Message unpinned" : "Message pinned",
         description: message.isPinned ? "Message has been unpinned" : "Message has been pinned to this conversation",
@@ -57,6 +75,36 @@ export function MessageBubble({ message, isOwnMessage, showAvatar = true }: Mess
       toast({
         title: "Error",
         description: "Failed to update message",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Reaction mutations
+  const addReactionMutation = useMutation({
+    mutationFn: (emoji: string) => apiRequest(`/api/messages/${message.id}/reactions`, 'POST', { emoji }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/messages', message.id, 'reactions'] });
+      setShowEmojiPicker(false);
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: "Failed to add reaction",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const removeReactionMutation = useMutation({
+    mutationFn: (emoji: string) => apiRequest(`/api/messages/${message.id}/reactions/${emoji}`, 'DELETE'),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/messages', message.id, 'reactions'] });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: "Failed to remove reaction",
         variant: "destructive",
       });
     },
@@ -137,6 +185,14 @@ export function MessageBubble({ message, isOwnMessage, showAvatar = true }: Mess
             </div>
           )}
 
+          {/* Thread indicator for replies */}
+          {message.parentMessageId && (
+            <div className="flex items-center space-x-1 mb-1">
+              <div className="w-4 h-0.5 bg-muted-foreground rounded"></div>
+              <span className="text-xs text-muted-foreground">Reply</span>
+            </div>
+          )}
+
           {/* Message content */}
           <p className="text-sm" data-testid={`message-content-${message.id}`}>
             {message.content}
@@ -155,18 +211,39 @@ export function MessageBubble({ message, isOwnMessage, showAvatar = true }: Mess
           {/* Message actions */}
           {showActions && (
             <div className="flex items-center space-x-1">
+              <Popover open={showEmojiPicker} onOpenChange={setShowEmojiPicker}>
+                <PopoverTrigger asChild>
+                  <Button 
+                    variant="ghost" 
+                    size="sm" 
+                    className="h-6 w-6 p-0"
+                    data-testid="button-react"
+                  >
+                    <Smile className="w-3 h-3 text-muted-foreground" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-2">
+                  <div className="grid grid-cols-5 gap-1">
+                    {['👍', '👎', '❤️', '😂', '😢', '😮', '🔥', '👏', '🎉', '💯'].map((emoji) => (
+                      <Button
+                        key={emoji}
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 w-8 p-0 text-base hover:bg-accent"
+                        onClick={() => addReactionMutation.mutate(emoji)}
+                        disabled={addReactionMutation.isPending}
+                      >
+                        {emoji}
+                      </Button>
+                    ))}
+                  </div>
+                </PopoverContent>
+              </Popover>
               <Button 
                 variant="ghost" 
                 size="sm" 
                 className="h-6 w-6 p-0"
-                data-testid="button-react"
-              >
-                <Smile className="w-3 h-3 text-muted-foreground" />
-              </Button>
-              <Button 
-                variant="ghost" 
-                size="sm" 
-                className="h-6 w-6 p-0"
+                onClick={() => onReply?.(message)}
                 data-testid="button-reply"
               >
                 <Reply className="w-3 h-3 text-muted-foreground" />
@@ -197,13 +274,51 @@ export function MessageBubble({ message, isOwnMessage, showAvatar = true }: Mess
         </div>
 
         {/* Reactions */}
-        {message.reactions && message.reactions.length > 0 && (
-          <div className="flex items-center space-x-1 mt-1">
-            <div className="flex items-center space-x-1 bg-secondary rounded-full px-2 py-1">
-              <span className="text-xs">👍</span>
-              <span className="text-xs text-muted-foreground">1</span>
-            </div>
+        {reactions && reactions.length > 0 && (
+          <div className="flex items-center flex-wrap gap-1 mt-2">
+            {Object.entries(
+              reactions.reduce((acc: any, reaction: any) => {
+                if (!acc[reaction.emoji]) {
+                  acc[reaction.emoji] = { count: 0, users: [] };
+                }
+                acc[reaction.emoji].count++;
+                acc[reaction.emoji].users.push(reaction.userId);
+                return acc;
+              }, {})
+            ).map(([emoji, data]: [string, any]) => (
+              <Button
+                key={emoji}
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 py-0 text-xs hover:bg-accent rounded-full"
+                onClick={() => {
+                  const userReacted = data.users.includes(message.senderId); // TODO: Use actual current user ID
+                  if (userReacted) {
+                    removeReactionMutation.mutate(emoji);
+                  } else {
+                    addReactionMutation.mutate(emoji);
+                  }
+                }}
+                data-testid={`reaction-${emoji}-${message.id}`}
+              >
+                <span className="mr-1">{emoji}</span>
+                <span>{data.count}</span>
+              </Button>
+            ))}
           </div>
+        )}
+
+        {/* Thread replies indicator */}
+        {showThread && !message.parentMessageId && replies.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-1 h-6 px-2 py-0 text-xs text-muted-foreground hover:text-foreground"
+            data-testid="thread-replies"
+          >
+            <MessageCircle className="w-3 h-3 mr-1" />
+            {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
+          </Button>
         )}
       </div>
 
