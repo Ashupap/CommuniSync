@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { Channel, Message, User } from '../../../shared/schema';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -20,6 +21,8 @@ import {
   X
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import { NotificationPanel } from './NotificationPanel';
+import { Link } from 'wouter';
 
 interface ChatAreaProps {
   selectedChannelId: string | null;
@@ -49,44 +52,42 @@ export function ChatArea({
   const [selectedThreadMessage, setSelectedThreadMessage] = useState<any>(null);
 
   // Fetch channel details
-  const { data: channel } = useQuery({
+  const { data: channel, error: channelError } = useQuery<Channel>({
     queryKey: ['/api/channels', selectedChannelId],
     enabled: !!selectedChannelId,
     retry: false,
-    onError: (error: Error) => {
-      if (isUnauthorizedError(error)) {
-        toast({
-          title: "Unauthorized",
-          description: "You are logged out. Logging in again...",
-          variant: "destructive",
-        });
-        setTimeout(() => {
-          window.location.href = "/api/login";
-        }, 500);
-        return;
-      }
-    },
   });
 
+  // Handle channel query errors
+  if (channelError && isUnauthorizedError(channelError)) {
+    toast({
+      title: "Unauthorized",
+      description: "You are logged out. Logging in again...",
+      variant: "destructive",
+    });
+    setTimeout(() => {
+      window.location.href = "/api/login";
+    }, 500);
+  }
+
   // Fetch messages for selected channel
-  const { data: messages = [], isLoading: messagesLoading } = useQuery({
+  const { data: messages = [], isLoading: messagesLoading, error: messagesError } = useQuery<Message[]>({
     queryKey: ['/api/channels', selectedChannelId, 'messages'],
     enabled: !!selectedChannelId,
     retry: false,
-    onError: (error: Error) => {
-      if (isUnauthorizedError(error)) {
-        toast({
-          title: "Unauthorized",
-          description: "You are logged out. Logging in again...",
-          variant: "destructive",
-        });
-        setTimeout(() => {
-          window.location.href = "/api/login";
-        }, 500);
-        return;
-      }
-    },
   });
+
+  // Handle messages query errors
+  if (messagesError && isUnauthorizedError(messagesError)) {
+    toast({
+      title: "Unauthorized",
+      description: "You are logged out. Logging in again...",
+      variant: "destructive",
+    });
+    setTimeout(() => {
+      window.location.href = "/api/login";
+    }, 500);
+  }
 
   // Send message mutation
   const sendMessageMutation = useMutation({
@@ -101,7 +102,7 @@ export function ChatArea({
       return await apiRequest('POST', '/api/messages', messageData);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries(['/api/channels', selectedChannelId, 'messages']);
+      queryClient.invalidateQueries({ queryKey: ['/api/channels', selectedChannelId, 'messages'] });
     },
     onError: (error: Error) => {
       if (isUnauthorizedError(error)) {
@@ -133,7 +134,7 @@ export function ChatArea({
   // Handle real-time messages
   useEffect(() => {
     if (lastMessage?.type === 'new_message' && lastMessage.data.channelId === selectedChannelId) {
-      queryClient.invalidateQueries(['/api/channels', selectedChannelId, 'messages']);
+      queryClient.invalidateQueries({ queryKey: ['/api/channels', selectedChannelId, 'messages'] });
     }
   }, [lastMessage, selectedChannelId, queryClient]);
 
@@ -266,6 +267,12 @@ export function ChatArea({
           </div>
 
           <div className="flex items-center space-x-2">
+            <NotificationPanel 
+              onNotificationPreferences={() => {
+                // Navigate to notification settings
+                window.location.href = '/notifications/settings';
+              }}
+            />
             <Button variant="ghost" size="sm" data-testid="button-call">
               <Phone className="w-4 h-4 text-muted-foreground" />
             </Button>
@@ -302,12 +309,12 @@ export function ChatArea({
               </div>
             </div>
 
-            {messages.filter(m => !m.parentMessageId).map((message, index) => (
+            {(messages as Message[]).filter((m: Message) => !m.parentMessageId).map((message: Message, index: number) => (
               <MessageBubble
                 key={message.id}
                 message={message}
-                isOwnMessage={message.senderId === user?.id}
-                showAvatar={index === 0 || messages.filter(m => !m.parentMessageId)[index - 1]?.senderId !== message.senderId}
+                isOwnMessage={message.senderId === (user as User | undefined)?.id}
+                showAvatar={index === 0 || (messages as Message[]).filter((m: Message) => !m.parentMessageId)[index - 1]?.senderId !== message.senderId}
                 onReply={(msg) => setSelectedThreadMessage(msg)}
                 data-testid={`message-${message.id}`}
               />

@@ -2,14 +2,66 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
-import { setupAuth, isAuthenticated } from "./replitAuth";
+import { setupAuth, isAuthenticated, getSession } from "./replitAuth";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
-import { insertMessageSchema, insertChannelSchema, insertLeaveRequestSchema, insertAnnouncementSchema } from "@shared/schema";
+import { insertMessageSchema, insertChannelSchema, insertLeaveRequestSchema, insertAnnouncementSchema, insertNotificationSchema, insertNotificationPreferencesSchema } from "@shared/schema";
+import { parse as parseCookie } from "cookie";
+import connectPg from "connect-pg-simple";
+import session from "express-session";
 
 interface WebSocketClient extends WebSocket {
   userId?: string;
   channelIds?: string[];
+}
+
+// Helper function to authenticate WebSocket connections using session store
+async function authenticateWebSocketConnection(req: any): Promise<string | null> {
+  try {
+    const cookies = req.headers.cookie;
+    if (!cookies) {
+      return null;
+    }
+
+    const parsedCookies = parseCookie(cookies);
+    const sessionId = parsedCookies['connect.sid'];
+    if (!sessionId) {
+      return null;
+    }
+
+    // Decode the session ID (express-session uses signed cookies)
+    const sessionSecret = process.env.SESSION_SECRET!;
+    const sessionStore = new (connectPg(session))({
+      conString: process.env.DATABASE_URL,
+      createTableIfMissing: false,
+      tableName: "sessions",
+    });
+
+    return new Promise((resolve) => {
+      // Parse the session ID to remove the signature
+      let sid = sessionId;
+      if (sid.startsWith('s:')) {
+        sid = sid.slice(2);
+        const dotIndex = sid.lastIndexOf('.');
+        if (dotIndex !== -1) {
+          sid = sid.slice(0, dotIndex);
+        }
+      }
+
+      sessionStore.get(sid, (err: any, session: any) => {
+        if (err || !session || !session.passport || !session.passport.user) {
+          resolve(null);
+          return;
+        }
+
+        const userId = session.passport.user.claims?.sub;
+        resolve(userId || null);
+      });
+    });
+  } catch (error) {
+    console.error('WebSocket authentication error:', error);
+    return null;
+  }
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -23,39 +75,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
   
   const clients = new Map<string, WebSocketClient>();
 
-  wss.on('connection', (ws: WebSocketClient, req) => {
+  wss.on('connection', async (ws: WebSocketClient, req) => {
     console.log('WebSocket connection established');
+
+    // SECURITY FIX: Authenticate using session instead of trusting client data
+    const userId = await authenticateWebSocketConnection(req);
+    if (!userId) {
+      console.log('WebSocket authentication failed');
+      ws.close(1008, 'Authentication required');
+      return;
+    }
+
+    // Set authenticated user ID
+    ws.userId = userId;
+    clients.set(userId, ws);
+
+    // Get user's channels and subscribe to them (server-side verification)
+    const userChannels = await storage.getUserChannels(userId);
+    ws.channelIds = userChannels.map(c => c.id);
+
+    // Update user presence
+    await storage.updateUserPresence(userId, 'online');
+
+    // Send authentication success
+    ws.send(JSON.stringify({ 
+      type: 'authenticated', 
+      userId: userId 
+    }));
 
     ws.on('message', async (data) => {
       try {
         const message = JSON.parse(data.toString());
         
         switch (message.type) {
-          case 'authenticate':
-            // Security Fix: Verify user exists in database instead of trusting client data
-            const userId = message.userId;
-            if (!userId) {
-              ws.close(1008, 'Missing user ID');
-              return;
-            }
-            
-            // Verify user exists in database
-            const user = await storage.getUser(userId);
-            if (!user) {
-              ws.close(1008, 'Invalid user ID');
-              return;
-            }
-            
-            ws.userId = userId;
-            clients.set(userId, ws);
-            
-            // Get user's channels and subscribe to them (server-side verification)
-            const userChannels = await storage.getUserChannels(userId);
-            ws.channelIds = userChannels.map(c => c.id);
-            
-            // Update user presence
-            await storage.updateUserPresence(userId, 'online');
-            break;
 
           case 'send_message':
             if (!ws.userId) {
@@ -90,7 +142,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               return;
             }
             
-            const joinChannelId = message.channelId;
+            const joinChannelId = message.data.channelId;
             
             // Security Check: Verify user is a member of the channel before joining
             const isChannelMember = await storage.isUserChannelMember(joinChannelId, ws.userId);
@@ -629,6 +681,158 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error setting file:", error);
       res.status(500).json({ error: "Internal server error" });
+    }
+  });
+
+  // Notification routes
+  app.post('/api/notifications', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      // SECURITY: Validate request body using Zod schema
+      const validatedData = insertNotificationSchema.parse(req.body);
+      
+      // SECURITY: Ensure user can only create notifications for themselves
+      if (validatedData.userId !== userId) {
+        return res.status(403).json({ message: 'Access denied: Cannot create notifications for other users' });
+      }
+      
+      const notification = await storage.createNotification(validatedData);
+      
+      // Broadcast notification via WebSocket for real-time delivery
+      const targetClient = clients.get(validatedData.userId);
+      if (targetClient && targetClient.readyState === WebSocket.OPEN) {
+        targetClient.send(JSON.stringify({
+          type: 'new_notification',
+          data: notification,
+        }));
+      }
+      
+      res.json(notification);
+    } catch (error) {
+      console.error('Error creating notification:', error);
+      res.status(500).json({ message: 'Failed to create notification' });
+    }
+  });
+
+  app.get('/api/notifications/preferences', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const preferences = await storage.getNotificationPreferences(userId);
+      
+      if (!preferences) {
+        // Return default preferences if none exist
+        return res.json({
+          userId,
+          emailNotifications: true,
+          pushNotifications: true,
+          desktopNotifications: true,
+          soundNotifications: true,
+          directMessages: true,
+          channelMessages: false,
+          mentions: true,
+          reactions: true,
+          announcements: true,
+          focusMode: false,
+          focusStartTime: null,
+          focusEndTime: null,
+          priorityFilter: 'all',
+        });
+      }
+      
+      res.json(preferences);
+    } catch (error) {
+      console.error('Error fetching notification preferences:', error);
+      res.status(500).json({ message: 'Failed to fetch notification preferences' });
+    }
+  });
+
+  app.put('/api/notifications/preferences', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      // SECURITY FIX: Validate request body and ignore any userId from request
+      const validatedData = insertNotificationPreferencesSchema.parse({
+        userId, // Always use authenticated user's ID
+        ...req.body,
+        userId, // Override any userId from request body
+      });
+      
+      const preferences = await storage.upsertNotificationPreferences(validatedData);
+      
+      res.json(preferences);
+    } catch (error) {
+      console.error('Error updating notification preferences:', error);
+      res.status(500).json({ message: 'Failed to update notification preferences' });
+    }
+  });
+
+  app.get('/api/notifications', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { limit = 50, offset = 0 } = req.query;
+      
+      const notifications = await storage.getUserNotifications(
+        userId,
+        parseInt(limit),
+        parseInt(offset)
+      );
+      
+      res.json(notifications);
+    } catch (error) {
+      console.error('Error fetching notifications:', error);
+      res.status(500).json({ message: 'Failed to fetch notifications' });
+    }
+  });
+
+  app.get('/api/notifications/unread-count', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const count = await storage.getUnreadNotificationCount(userId);
+      
+      res.json({ count });
+    } catch (error) {
+      console.error('Error fetching unread count:', error);
+      res.status(500).json({ message: 'Failed to fetch unread count' });
+    }
+  });
+
+  app.post('/api/notifications/:notificationId/read', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { notificationId } = req.params;
+      
+      await storage.markNotificationAsRead(notificationId, userId);
+      
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Error marking notification as read:', error);
+      res.status(500).json({ message: 'Failed to mark notification as read' });
+    }
+  });
+
+  app.post('/api/notifications/read-all', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      await storage.markAllNotificationsAsRead(userId);
+      
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Error marking all notifications as read:', error);
+      res.status(500).json({ message: 'Failed to mark all notifications as read' });
+    }
+  });
+
+  app.get('/api/notifications/focus-mode', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const isInFocus = await storage.isInFocusMode(userId);
+      
+      res.json({ isInFocus });
+    } catch (error) {
+      console.error('Error checking focus mode:', error);
+      res.status(500).json({ message: 'Failed to check focus mode' });
     }
   });
 

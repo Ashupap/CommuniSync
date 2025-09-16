@@ -10,6 +10,7 @@ export function useWebSocket() {
   const { user, isAuthenticated } = useAuth();
   const ws = useRef<WebSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
+  const [isAuthenticated_ws, setIsAuthenticated_ws] = useState(false);
   const [lastMessage, setLastMessage] = useState<WebSocketMessage | null>(null);
 
   useEffect(() => {
@@ -38,16 +39,20 @@ export function useWebSocket() {
 
     ws.current.onopen = () => {
       setIsConnected(true);
-      // Authenticate with the WebSocket server
-      sendMessage({
-        type: 'authenticate',
-        userId: user.id,
-      });
+      // Server will automatically authenticate using session, no manual auth needed
+      console.log('WebSocket connection opened - waiting for server authentication');
     };
 
     ws.current.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data);
+        
+        // Handle authentication response from server
+        if (message.type === 'authenticated') {
+          setIsAuthenticated_ws(true);
+          console.log('WebSocket authenticated successfully for user:', message.userId);
+        }
+        
         setLastMessage(message);
       } catch (error) {
         console.error('Failed to parse WebSocket message:', error);
@@ -56,6 +61,7 @@ export function useWebSocket() {
 
     ws.current.onclose = () => {
       setIsConnected(false);
+      setIsAuthenticated_ws(false);
     };
 
     ws.current.onerror = (error) => {
@@ -66,12 +72,17 @@ export function useWebSocket() {
       if (ws.current) {
         ws.current.close();
       }
+      setIsConnected(false);
+      setIsAuthenticated_ws(false);
     };
   }, [isAuthenticated, user]);
 
   const sendMessage = (message: WebSocketMessage) => {
-    if (ws.current && ws.current.readyState === WebSocket.OPEN) {
+    // SECURITY: Only send messages when both connected and authenticated
+    if (ws.current && ws.current.readyState === WebSocket.OPEN && isAuthenticated_ws) {
       ws.current.send(JSON.stringify(message));
+    } else {
+      console.warn('Cannot send message: WebSocket not connected or not authenticated');
     }
   };
 
@@ -89,12 +100,13 @@ export function useWebSocket() {
   const joinChannel = (channelId: string) => {
     sendMessage({
       type: 'join_channel',
-      channelId,
+      data: { channelId },
     });
   };
 
   return {
     isConnected,
+    isAuthenticated: isAuthenticated_ws,
     lastMessage,
     sendMessage,
     sendChatMessage,
