@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { isUnauthorizedError } from '@/lib/authUtils';
 import { AnnouncementCard } from './AnnouncementCard';
 import { UserDirectory } from './UserDirectory';
+import { UserSelectionModal } from './UserSelectionModal';
 import { 
   MessageCircle, 
   Users, 
@@ -43,6 +44,7 @@ export function Sidebar({
   const { user } = useAuth();
   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
+  const [isUserSelectionOpen, setIsUserSelectionOpen] = useState(false);
 
   // Fetch user's channels
   const { data: channels = [], isLoading: channelsLoading } = useQuery({
@@ -180,7 +182,12 @@ export function Sidebar({
                 <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   Direct Messages
                 </h3>
-                <Button size="sm" variant="ghost" data-testid="button-add-dm">
+                <Button 
+                  size="sm" 
+                  variant="ghost" 
+                  onClick={() => setIsUserSelectionOpen(true)}
+                  data-testid="button-add-dm"
+                >
                   <Plus className="w-4 h-4" />
                 </Button>
               </div>
@@ -221,7 +228,13 @@ export function Sidebar({
                 ) : (
                   <div className="text-center py-8">
                     <p className="text-sm text-muted-foreground">No direct messages yet</p>
-                    <Button size="sm" variant="outline" className="mt-2" data-testid="button-start-dm">
+                    <Button 
+                      size="sm" 
+                      variant="outline" 
+                      className="mt-2" 
+                      onClick={() => setIsUserSelectionOpen(true)}
+                      data-testid="button-start-dm"
+                    >
                       Start a conversation
                     </Button>
                   </div>
@@ -350,6 +363,13 @@ export function Sidebar({
           </div>
         )}
       </ScrollArea>
+      
+      {/* User Selection Modal */}
+      <UserSelectionModal
+        open={isUserSelectionOpen}
+        onOpenChange={setIsUserSelectionOpen}
+        onUserSelect={onChannelSelect}
+      />
     </div>
   );
 }

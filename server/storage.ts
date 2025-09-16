@@ -33,9 +33,12 @@ export interface IStorage {
   getUserChannels(userId: string): Promise<Channel[]>;
   getChannelById(channelId: string): Promise<Channel | undefined>;
   addChannelMember(channelId: string, userId: string, role?: string): Promise<void>;
+  isUserChannelMember(channelId: string, userId: string): Promise<boolean>;
+  findDirectMessageChannel(user1Id: string, user2Id: string): Promise<Channel | undefined>;
   
   // Message operations
   createMessage(message: InsertMessage): Promise<Message>;
+  getMessageById(messageId: string): Promise<Message | undefined>;
   getChannelMessages(channelId: string, limit?: number, offset?: number): Promise<Message[]>;
   pinMessage(messageId: string): Promise<void>;
   unpinMessage(messageId: string): Promise<void>;
@@ -123,6 +126,49 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
+  async isUserChannelMember(channelId: string, userId: string): Promise<boolean> {
+    const [member] = await db
+      .select()
+      .from(channelMembers)
+      .where(and(
+        eq(channelMembers.channelId, channelId),
+        eq(channelMembers.userId, userId)
+      ));
+    
+    return !!member;
+  }
+
+  async findDirectMessageChannel(user1Id: string, user2Id: string): Promise<Channel | undefined> {
+    // Find direct channels where both users are members
+    const directChannels = await db
+      .select({
+        id: channels.id,
+        name: channels.name,
+        description: channels.description,
+        type: channels.type,
+        isPrivate: channels.isPrivate,
+        createdBy: channels.createdBy,
+        createdAt: channels.createdAt,
+        updatedAt: channels.updatedAt,
+      })
+      .from(channels)
+      .innerJoin(channelMembers, eq(channels.id, channelMembers.channelId))
+      .where(and(
+        eq(channels.type, 'direct'),
+        eq(channelMembers.userId, user1Id)
+      ));
+
+    // Check if user2 is also a member of any of these channels
+    for (const channel of directChannels) {
+      const isUser2Member = await this.isUserChannelMember(channel.id, user2Id);
+      if (isUser2Member) {
+        return channel;
+      }
+    }
+
+    return undefined;
+  }
+
   // Message operations
   async createMessage(message: InsertMessage): Promise<Message> {
     const [newMessage] = await db.insert(messages).values(message).returning();
@@ -134,6 +180,15 @@ export class DatabaseStorage implements IStorage {
       .where(eq(channels.id, message.channelId!));
     
     return newMessage;
+  }
+
+  async getMessageById(messageId: string): Promise<Message | undefined> {
+    const [message] = await db
+      .select()
+      .from(messages)
+      .where(eq(messages.id, messageId));
+    
+    return message;
   }
 
   async getChannelMessages(channelId: string, limit = 50, offset = 0): Promise<Message[]> {
@@ -272,6 +327,17 @@ export class DatabaseStorage implements IStorage {
       .limit(20);
     
     return searchResults;
+  }
+
+  async getAllUsers(): Promise<User[]> {
+    const allUsers = await db
+      .select()
+      .from(users)
+      .where(eq(users.isActive, true))
+      .orderBy(asc(users.firstName))
+      .limit(50);
+    
+    return allUsers;
   }
 
   async updateUserPresence(userId: string, status: string): Promise<void> {

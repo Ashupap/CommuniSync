@@ -15,8 +15,24 @@ export function useWebSocket() {
   useEffect(() => {
     if (!isAuthenticated || !user) return;
 
+    // Fix for Replit environment - handle undefined port issue  
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
+    
+    // Debug: Log the URL components to understand the issue
+    console.log('WebSocket URL components:', {
+      protocol: window.location.protocol,
+      hostname: window.location.hostname,
+      port: window.location.port,
+      host: window.location.host
+    });
+    
+    // Build WebSocket URL more robustly for Replit environment
+    let wsUrl;
+    if (window.location.port) {
+      wsUrl = `${protocol}//${window.location.hostname}:${window.location.port}/ws`;
+    } else {
+      wsUrl = `${protocol}//${window.location.hostname}/ws`;
+    }
     
     ws.current = new WebSocket(wsUrl);
 
