@@ -1,44 +1,43 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from './useAuth';
 
+export type WebSocketStatus = 'connecting' | 'connected' | 'disconnected';
+
 interface WebSocketMessage {
   type: string;
   data?: any;
 }
 
-export function useWebSocket() {
+export function useWebSocket(serverAddress: string | null) {
   const { user, isAuthenticated } = useAuth();
   const ws = useRef<WebSocket | null>(null);
-  const [isConnected, setIsConnected] = useState(false);
+  const [status, setStatus] = useState<WebSocketStatus>('disconnected');
   const [isAuthenticated_ws, setIsAuthenticated_ws] = useState(false);
   const [lastMessage, setLastMessage] = useState<WebSocketMessage | null>(null);
 
   useEffect(() => {
-    if (!isAuthenticated || !user) return;
+    if (!isAuthenticated || !user || !serverAddress) {
+      setStatus('disconnected');
+      return;
+    }
 
-    // Fix for Replit environment - handle undefined port issue  
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    setStatus('connecting');
     
-    // Debug: Log the URL components to understand the issue
-    console.log('WebSocket URL components:', {
-      protocol: window.location.protocol,
-      hostname: window.location.hostname,
-      port: window.location.port,
-      host: window.location.host
-    });
-    
-    // Build WebSocket URL more robustly for Replit environment
     let wsUrl;
-    if (window.location.port) {
-      wsUrl = `${protocol}//${window.location.hostname}:${window.location.port}/ws`;
-    } else {
-      wsUrl = `${protocol}//${window.location.hostname}/ws`;
+    try {
+      const url = new URL(serverAddress);
+      const protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      wsUrl = `${protocol}//${url.host}/ws`;
+    } catch (error) {
+      console.error('Invalid server address for WebSocket:', serverAddress);
+      setStatus('disconnected');
+      return;
     }
     
     ws.current = new WebSocket(wsUrl);
 
     ws.current.onopen = () => {
-      setIsConnected(true);
+      setStatus('connected');
       // Server will automatically authenticate using session, no manual auth needed
       console.log('WebSocket connection opened - waiting for server authentication');
     };
@@ -60,22 +59,23 @@ export function useWebSocket() {
     };
 
     ws.current.onclose = () => {
-      setIsConnected(false);
+      setStatus('disconnected');
       setIsAuthenticated_ws(false);
     };
 
     ws.current.onerror = (error) => {
       console.error('WebSocket error:', error);
+      setStatus('disconnected');
     };
 
     return () => {
       if (ws.current) {
         ws.current.close();
       }
-      setIsConnected(false);
+      setStatus('disconnected');
       setIsAuthenticated_ws(false);
     };
-  }, [isAuthenticated, user]);
+  }, [isAuthenticated, user, serverAddress]);
 
   const sendMessage = (message: WebSocketMessage) => {
     // SECURITY: Only send messages when both connected and authenticated
@@ -105,7 +105,7 @@ export function useWebSocket() {
   };
 
   return {
-    isConnected,
+    status,
     isAuthenticated: isAuthenticated_ws,
     lastMessage,
     sendMessage,

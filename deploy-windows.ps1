@@ -5,8 +5,8 @@ param(
     [string]$AppDirectory = "C:\WorkHub",
     [string]$DatabaseName = "workhub_db",
     [string]$DatabaseUser = "workhub_user",
-    [string]$DatabasePassword = "",
-    [string]$SessionSecret = "",
+    [string]$DatabasePassword = "Passw0rd_2025",
+    [string]$SessionSecret = "Password",
     [int]$Port = 5000
 )
 

@@ -1,16 +1,26 @@
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { 
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/use-toast';
 import { isUnauthorizedError } from '@/lib/authUtils';
 import { AnnouncementCard } from './AnnouncementCard';
 import { UserDirectory } from './UserDirectory';
 import { UserSelectionModal } from './UserSelectionModal';
+import ConnectionStatusIndicator from './ConnectionStatusIndicator';
 import { 
   MessageCircle, 
   Users, 
@@ -21,7 +31,8 @@ import {
   CalendarCheck,
   DollarSign,
   CheckCircle,
-  Plus
+  Plus,
+  Settings,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -108,42 +119,60 @@ export function Sidebar({
             </div>
           </div>
           
-          {/* User Profile */}
-          <div className="relative">
-            <Button variant="ghost" size="sm" className="flex items-center space-x-2" data-testid="button-user-profile">
-              <Avatar className="w-8 h-8">
-                <AvatarImage src={user?.profileImageUrl} />
-                <AvatarFallback>
-                  {user?.firstName?.[0]}{user?.lastName?.[0]}
-                </AvatarFallback>
-              </Avatar>
-              <ChevronDown className="w-3 h-3 text-muted-foreground" />
-            </Button>
-          </div>
+          {/* User Profile Dropdown */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className="flex items-center space-x-2" data-testid="button-user-profile">
+                <Avatar className="w-8 h-8">
+                  <AvatarImage src={user?.profileImageUrl} />
+                  <AvatarFallback>
+                    {user?.firstName?.[0]}{user?.lastName?.[0]}
+                  </AvatarFallback>
+                </Avatar>
+                <ChevronDown className="w-3 h-3 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuLabel>My Account</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <Link href="/settings">
+                <DropdownMenuItem>
+                  <Settings className="w-4 h-4 mr-2" />
+                  Settings
+                </DropdownMenuItem>
+              </Link>
+              <DropdownMenuItem onClick={() => window.location.href = '/api/logout'}>
+                Logout
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex border-b border-border -mb-4">
-          <Button
-            variant={activeTab === 'chat' ? 'default' : 'ghost'}
-            size="sm"
-            onClick={() => onTabChange('chat')}
-            className="flex-1 justify-start"
-            data-testid="button-tab-chat"
-          >
-            <MessageCircle className="w-4 h-4 mr-2" />
-            Chat
-          </Button>
-          <Button
-            variant={activeTab === 'hrms' ? 'default' : 'ghost'}
-            size="sm"
-            onClick={() => onTabChange('hrms')}
-            className="flex-1 justify-start"
-            data-testid="button-tab-hrms"
-          >
-            <Users className="w-4 h-4 mr-2" />
-            HRMS
-          </Button>
+        {/* Navigation Tabs & Status */}
+        <div className="flex justify-between items-center border-b border-border -mb-4">
+          <div className="flex">
+            <Button
+              variant={activeTab === 'chat' ? 'default' : 'ghost'}
+              size="sm"
+              onClick={() => onTabChange('chat')}
+              className="flex-1 justify-start"
+              data-testid="button-tab-chat"
+            >
+              <MessageCircle className="w-4 h-4 mr-2" />
+              Chat
+            </Button>
+            <Button
+              variant={activeTab === 'hrms' ? 'default' : 'ghost'}
+              size="sm"
+              onClick={() => onTabChange('hrms')}
+              className="flex-1 justify-start"
+              data-testid="button-tab-hrms"
+            >
+              <Users className="w-4 h-4 mr-2" />
+              HRMS
+            </Button>
+          </div>
+          <ConnectionStatusIndicator />
         </div>
       </div>
 

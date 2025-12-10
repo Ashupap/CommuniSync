@@ -27,7 +27,7 @@ import {
   type InsertNotification,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc, asc, or, like, inArray, sql } from "drizzle-orm";
+import { eq, and, desc, asc, or, like, inArray, sql, gt } from "drizzle-orm";
 
 export interface IStorage {
   // User operations (required for custom auth)

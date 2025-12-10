@@ -16,7 +16,8 @@ import {
   FileText,
   Image as ImageIcon,
   Video,
-  MessageCircle
+  MessageCircle,
+  Clock
 } from 'lucide-react';
 import { FilePreview } from './FilePreview';
 
@@ -276,8 +277,12 @@ export function MessageBubble({ message, isOwnMessage, showAvatar = true, onRepl
 
           {/* Read status for own messages */}
           {isOwnMessage && (
-            <div className="text-xs text-primary">
-              ✓✓
+            <div className="text-xs text-muted-foreground">
+              {message.status === 'pending' ? (
+                <Clock className="w-3 h-3" />
+              ) : (
+                <span className="text-primary">✓✓</span>
+              )}
             </div>
           )}
         </div>

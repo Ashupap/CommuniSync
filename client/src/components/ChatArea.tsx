@@ -1,18 +1,19 @@
 import { useState, useEffect, useRef } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Channel, Message, User } from '../../../shared/schema';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useAuth } from '@/hooks/useAuth';
+import { useConnection } from '@/contexts/ConnectionContext';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { useToast } from '@/hooks/use-toast';
 import { isUnauthorizedError } from '@/lib/authUtils';
+import { addMessageToOfflineQueue } from '@/lib/db';
 import { MessageInput } from './MessageInput';
 import { MessageBubble } from './MessageBubble';
 import { ThreadView } from './ThreadView';
 import { Sidebar } from './Sidebar';
-import { apiRequest } from '@/lib/queryClient';
 import { 
   Phone, 
   Video, 
@@ -44,6 +45,7 @@ export function ChatArea({
   onSidebarTabChange,
 }: ChatAreaProps) {
   const { user } = useAuth();
+  const { webSocketStatus } = useConnection();
   const { lastMessage, sendChatMessage, joinChannel } = useWebSocket();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -89,41 +91,6 @@ export function ChatArea({
     }, 500);
   }
 
-  // Send message mutation
-  const sendMessageMutation = useMutation({
-    mutationFn: async (messageData: { 
-      channelId: string; 
-      content: string; 
-      messageType?: string;
-      filePath?: string;
-      fileName?: string;
-      fileSize?: number;
-    }) => {
-      return await apiRequest('POST', '/api/messages', messageData);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/channels', selectedChannelId, 'messages'] });
-    },
-    onError: (error: Error) => {
-      if (isUnauthorizedError(error)) {
-        toast({
-          title: "Unauthorized",
-          description: "You are logged out. Logging in again...",
-          variant: "destructive",
-        });
-        setTimeout(() => {
-          window.location.href = "/api/login";
-        }, 500);
-        return;
-      }
-      toast({
-        title: "Error",
-        description: "Failed to send message",
-        variant: "destructive",
-      });
-    },
-  });
-
   // Join channel on selection
   useEffect(() => {
     if (selectedChannelId) {
@@ -152,17 +119,40 @@ export function ChatArea({
       fileSize?: number;
     }
   ) => {
-    if (!selectedChannelId || !content.trim()) return;
+    if (!selectedChannelId || !content.trim() || !user) return;
 
-    try {
-      await sendMessageMutation.mutateAsync({
-        channelId: selectedChannelId,
-        content: content.trim(),
-        messageType,
-        ...fileMetadata,
-      });
-    } catch (error) {
-      console.error('Failed to send message:', error);
+    const tempId = crypto.randomUUID();
+    const pendingMessage: Message = {
+      id: tempId,
+      channelId: selectedChannelId,
+      senderId: user.id,
+      content: content.trim(),
+      messageType,
+      createdAt: new Date().toISOString(),
+      status: 'pending',
+      ...fileMetadata,
+    };
+
+    // Optimistically update the UI
+    queryClient.setQueryData<Message[]>(['/api/channels', selectedChannelId, 'messages'], (oldMessages) => 
+      oldMessages ? [...oldMessages, pendingMessage] : [pendingMessage]
+    );
+
+    if (webSocketStatus === 'connected') {
+      sendChatMessage(selectedChannelId, content.trim(), messageType);
+    } else {
+      // If offline, add to queue
+      try {
+        await addMessageToOfflineQueue(pendingMessage);
+        toast({ title: "Offline", description: "Message saved and will be sent when you're back online." });
+      } catch (e) {
+        console.error("Failed to save message to offline queue", e);
+        // Optionally revert optimistic update
+        queryClient.setQueryData<Message[]>(['/api/channels', selectedChannelId, 'messages'], (oldMessages) => 
+          oldMessages?.filter(m => m.id !== tempId) || []
+        );
+        toast({ title: "Error", description: "Could not save offline message.", variant: "destructive" });
+      }
     }
   };
 
@@ -336,7 +326,7 @@ export function ChatArea({
       {!selectedThreadMessage && (
         <MessageInput
           onSendMessage={handleSendMessage}
-          disabled={sendMessageMutation.isPending}
+          disabled={false} // No longer using useMutation
           channelId={selectedChannelId}
           data-testid="message-input"
         />

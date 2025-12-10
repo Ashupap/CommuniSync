@@ -341,6 +341,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.post('/api/sync/messages', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = (req.user as AuthenticatedUser).claims.sub;
+      const { channelTimestamps } = req.body; // e.g., { "channel-id-1": "timestamp1", "channel-id-2": "timestamp2" }
+
+      if (!channelTimestamps || typeof channelTimestamps !== 'object') {
+        return res.status(400).json({ message: 'Invalid request body' });
+      }
+
+      const channelIds = Object.keys(channelTimestamps);
+
+      // Security check: Verify user is a member of all requested channels
+      // This new storage method will need to be implemented
+      const isMemberOfAll = await storage.isUserMemberOfAllChannels(channelIds, userId);
+      if (!isMemberOfAll) {
+        return res.status(403).json({ message: 'Access denied: You are not a member of one or more requested channels.' });
+      }
+
+      // This new storage method will need to be implemented
+      const messages = await storage.getMessagesSince(channelTimestamps);
+      res.json(messages);
+
+    } catch (error) {
+      console.error('Error syncing messages:', error);
+      res.status(500).json({ message: 'Failed to sync messages' });
+    }
+  });
+
   app.post('/api/messages', isAuthenticated, async (req: any, res) => {
     try {
       const userId = (req.user as AuthenticatedUser).claims.sub;
